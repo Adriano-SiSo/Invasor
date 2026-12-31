@@ -88,6 +88,7 @@ summary{font-weight:800;min-height:32px;cursor:pointer}
     <button class="go" id="bNew">Criar mesa nova</button>
     <div class="row" style="margin:14px 0 0"><input id="joinCode" maxlength="4" placeholder="Código da mesa" autocomplete="off" autocapitalize="characters" aria-label="Código da mesa" style="text-transform:uppercase"><button id="bJoin">Entrar</button></div>
   </div>
+  <button class="w" id="bTop" style="margin-bottom:14px">🏆 Top 10 de todos os tempos</button>
   <details class="card"><summary>Como se joga</summary><ol class="how">
     <li>Todos recebem a mesma palavra, menos um: para ele aparece <b>INVASOR</b>.</li>
     <li>Cada um diz em voz alta uma palavra relacionada, até completar 3 voltas na mesa.</li>
@@ -115,8 +116,25 @@ summary{font-weight:800;min-height:32px;cursor:pointer}
   <button id="bSync" aria-label="Atualizar"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 0 0-14.3-4L3.5 9.5M4 13a8 8 0 0 0 14.3 4l2.2-2.5"/><path d="M3.5 4v5.5H9M20.5 20v-5.5H15"/></svg></button></div>
   <div id="stage"></div>
   <div class="card" id="cAdd" hidden><p class="lbl" style="margin-bottom:8px">Chegou mais alguém?</p><form class="row" id="fAdd" style="margin:0"><input id="addName" maxlength="20" placeholder="Nome do jogador" autocomplete="off" aria-label="Nome do jogador"><button>Adicionar</button></form></div>
+  <div class="foot" style="margin-bottom:8px"><button id="bSubP" hidden>⇄ Substituir jogador</button><button id="bTop2">🏆 Top 10</button></div>
   <div class="foot"><button id="leave">Sair da mesa</button></div>
 </section>
+<section id="subp" hidden>
+  <h1>Substituir jogador</h1><p class="sub">Quem entra fica com os mesmos pontos e a mesma posição na mesa. Se a rodada estiver em andamento, assume também o papel e o voto de quem sai.</p>
+  <div class="card"><p class="lbl" style="margin-bottom:8px">Quem sai?</p><div class="vt" id="subList" style="margin:0"></div></div>
+  <div class="card"><label class="lbl" for="subName">Quem entra?</label><input id="subName" maxlength="20" autocomplete="off" placeholder="Nome do novo jogador" style="margin-top:6px"></div>
+  <button class="go" id="subOk">Substituir</button><button class="w" id="subCancel" style="margin-top:12px">Voltar ao jogo</button>
+</section>
+<section id="top" hidden>
+  <h1>Top 10 de todos os tempos</h1><p class="sub">Soma dos pontos de todas as partidas, por nome do jogador.</p>
+  <div class="card" id="topList"></div><p class="sub" id="topMsg" hidden></p>
+  <button class="go" id="topBack">Voltar</button>
+</section>
+<style>
+#entrou{position:fixed;top:calc(10px + env(safe-area-inset-top,0px));left:12px;right:12px;z-index:30;display:grid;gap:8px;justify-items:center;pointer-events:none}
+#entrou div{background:var(--ok);color:#fff;font-weight:800;font-size:18px;padding:12px 18px;border-radius:14px;box-shadow:0 0 0 2px var(--brass),0 4px 14px #0007;overflow-wrap:anywhere}
+</style>
+<div id="entrou" role="status" aria-live="polite"></div>
 <div class="toast" id="toast" role="status" hidden></div>
 </main>
 <script src="config.js"></script>
@@ -136,7 +154,7 @@ let tT;function toast(t){const el=$('toast');el.textContent=t;el.hidden=false;cl
 let draft=loadL('iv-draft')||{names:['','','',''],total:5};
 let S=null,code=null,me=null,myHost=null,ref=null,db=null,fbApp=null,fbN=0,unsub=null,screen='home';
 let srvRev=0,streamRev=0,lag=0,lastPoll=0,hiddenAt=0,syncing=null,spin=false,sess=0,pend=[],pumping=false,killTx=null;
-let openAt=null,voteAt=null,choice=null,cue=null;
+let mk=0,openAt=null,voteAt=null,choice=null,cue=null;
 
 /* som, vibração e tela ligada */
 let ac=null;
@@ -145,7 +163,7 @@ function beep(f,t0,d){if(!ac)return;try{const o=ac.createOscillator(),g=ac.creat
 function buzz(p){try{navigator.vibrate&&navigator.vibrate(p)}catch(e){}}
 let wl=null;async function wake(){try{if('wakeLock'in navigator&&!wl){wl=await navigator.wakeLock.request('screen');wl.addEventListener('release',()=>wl=null)}}catch(e){}}
 document.addEventListener('pointerdown',unlock,{passive:true});
-function go(s){screen=s;for(const k of ['home','setup','pick','game'])$(k).hidden=k!==s;if(s==='game')wake();scrollTo(0,0)}
+function go(s){screen=s;for(const k of ['home','setup','pick','game','subp','top'])$(k).hidden=k!==s;if(s==='game')wake();scrollTo(0,0)}
 
 /* ---------- conexão ---------- */
 function connect(cfg){fbApp=firebase.initializeApp(cfg,'mesa'+(++fbN));const fs=fbApp.firestore();db={doc:p=>fs.doc(p),fs}}
@@ -157,9 +175,9 @@ function renderHome(){
   const last=loadL('iv-code');$('bBack').hidden=!(last&&db);if(last)$('bBack').textContent='Voltar à mesa '+last;
 }
 function attach(c){
-  if(!db)return;
+  if(!db)return;if(c===TOPO)return toast('Mesa '+c+' não encontrada.');
   stopListen();sess++;pend=[];if(killTx)killTx();
-  code=c;ref=db.doc(COL+'/'+c);srvRev=streamRev=lag=0;me=loadL('iv-me-'+c);myHost=loadL('iv-host-'+c);S=null;openAt=choice=cue=null;
+  code=c;ref=db.doc(COL+'/'+c);srvRev=streamRev=lag=0;me=loadL('iv-me-'+c);mk=loadL('iv-mk-'+c)||0;myHost=loadL('iv-host-'+c);S=null;openAt=choice=cue=null;
   toast('Abrindo mesa '+c+'…');
   let got=false;const fail=t=>{toast(t);S=null;ref=null;stopListen();go('home');renderHome()};
   const t=setTimeout(()=>{if(!got)fail('Não consegui abrir a mesa. Verifique o código e a internet.')},10000);
@@ -185,37 +203,44 @@ function reconnect(){
 function onServer(d,force){
   const r=d.rev||0;if(r<srvRev||(r===srvRev&&S&&!force))return;
   srvRev=r;let n=d;for(const p of pend)if(!(n.ops||[]).includes(p.id))n=step(n,p.fn,p.id)||n;
+  const first=!S;if(S)arrivals(S.seen,n.seen);
   S=n;saveL('iv-code',code);
-  if(me==null||me>=S.players.length){if(screen!=='pick')go('pick');renderPick();return}
-  if(screen==='pick'){renderPick();return}
-  if(screen!=='game')go('game');render();
+  if(first&&seated())setTimeout(announce,0);
+  record();
+  if(screen==='top')return;
+  if(screen==='subp'){renderSub();return}
+  if(screen==='pick'&&seated()){renderPick();return}
+  show();
 }
+/* cada lugar tem um número que muda na substituição: o celular de quem saiu perde o lugar (e a palavra) */
+const seated=()=>me!=null&&(me<0||(me<S.players.length&&(S.players[me].k||0)===mk));
+function show(){if(!seated()){me=null;openAt=voteAt=choice=null;if(screen!=='pick')go('pick');renderPick()}else{if(screen!=='game')go('game');render()}}
 /* leitura direta do servidor, sem depender da conexão que pode ter travado */
 function dec(v){if('mapValue'in v)return decF(v.mapValue.fields);if('arrayValue'in v)return(v.arrayValue.values||[]).map(dec);if('integerValue'in v)return Number(v.integerValue);if('doubleValue'in v)return Number(v.doubleValue);if('booleanValue'in v)return v.booleanValue;if('stringValue'in v)return v.stringValue;return null}
 function decF(f){const o={};for(const k in f||{})o[k]=dec(f[k]);return o}
 const limit=(p,ms)=>Promise.race([p,new Promise((_,no)=>setTimeout(()=>no(new Error('tempo')),ms))]);
-async function readServer(){
+async function readServer(id){
   const g=window.FIREBASE_CONFIG,base=`projects/${g.projectId}/databases/(default)/documents`,ab=new AbortController(),t=setTimeout(()=>ab.abort(),6000);
-  try{const res=await fetch(`https://firestore.googleapis.com/v1/${base}:batchGet?key=${g.apiKey}`,{method:'POST',cache:'no-store',signal:ab.signal,body:JSON.stringify({documents:[`${base}/${COL}/${code}`]})});
+  try{const res=await fetch(`https://firestore.googleapis.com/v1/${base}:batchGet?key=${g.apiKey}`,{method:'POST',cache:'no-store',signal:ab.signal,body:JSON.stringify({documents:[`${base}/${COL}/${id}`]})});
     if(!res.ok)throw new Error(res.status);const x=(await res.json())[0];return x.found?decF(x.found.fields):null}finally{clearTimeout(t)}
 }
 function sync(o){o=o||{};if(!ref||!S)return Promise.resolve(false);if(syncing)return o.manual?syncing.then(()=>sync(o)):syncing;return syncing=doSync(o).catch(()=>false).finally(()=>{syncing=null})}
 async function doSync({manual,hard}){
   const ss=sess;lastPoll=Date.now();let d;
-  try{d=await readServer()}catch(e){if(ss!==sess)return false;if(manual||hard)reconnect();const sn=await limit(ref.get({source:'server'}),6000);d=sn.exists?J(sn.data()):null}
+  try{d=await readServer(code)}catch(e){if(ss!==sess)return false;if(manual||hard)reconnect();const sn=await limit(ref.get({source:'server'}),6000);d=sn.exists?J(sn.data()):null}
   if(ss!==sess||!S||!d)return false;
   lag=(d.rev||0)>streamRev?lag+1:0;if(manual||hard||lag>=2)reconnect();
   onServer(d,manual);return true;
 }
-setInterval(()=>{if(S&&ref&&(screen==='game'||screen==='pick')&&document.visibilityState==='visible'&&Date.now()-lastPoll>=(S.stage==='end'?15000:4000))sync()},1000);
+setInterval(()=>{if(S&&ref&&screen!=='home'&&screen!=='setup'&&document.visibilityState==='visible'&&Date.now()-lastPoll>=(S.stage==='end'?15000:4000))sync()},1000);
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='hidden'){hiddenAt=Date.now();return}if(screen==='game')wake();sync({hard:Date.now()-hiddenAt>3000})});
-window.addEventListener('online',()=>sync({hard:true}));
+window.addEventListener('online',()=>{sync({hard:true});sendRecs()});
 window.addEventListener('pageshow',e=>{if(e.persisted)sync({hard:true})});
 $('bSync').onclick=async()=>{if(spin)return;spin=true;$('bSync').classList.add('spin');const ok=await sync({manual:true});spin=false;$('bSync').classList.remove('spin');if(S)toast(ok?'Atualizado!':'Sem resposta do servidor. Verifique a internet.')};
 
 /* aplica a jogada; ops = jogadas já aplicadas, para um reenvio não contar duas vezes */
 function step(base,fn,id){const n=J(base),b=JSON.stringify(n);fn(n);if(JSON.stringify(n)===b)return null;n.rev=(base.rev||0)+1;n.ops=[...(base.ops||[]),id].slice(-60);return n}
-function commit(fn){if(!S||!ref)return;const id=Math.random().toString(36).slice(2,10),n=step(S,fn,id);if(!n)return;S=n;render();pend.push({id,fn});pump()}
+function commit(fn){if(!S||!ref)return;const id=Math.random().toString(36).slice(2,10),n=step(S,fn,id);if(!n)return;S=n;render();record();pend.push({id,fn});pump()}
 function sendOp(p){const r=ref;let m=null;
   const tx=db.fs.runTransaction(async t=>{const sn=await t.get(r);if(!sn.exists)throw new Error('mesa');const b=J(sn.data());m=b;if((b.ops||[]).includes(p.id))return;const k=step(b,p.fn,p.id);if(k){t.set(r,k);m=k}}).then(()=>m);
   return limit(Promise.race([tx,new Promise((_,no)=>{killTx=()=>no(new Error('tempo'))})]),4500)}
@@ -255,7 +280,7 @@ $('start').onclick=async()=>{
   try{
     let c;for(let k=0;k<6;k++){c=Array.from({length:4},()=>'ABCDEFGHJKLMNPQRSTUVWXYZ'[Math.floor(Math.random()*24)]).join('');const s=await limit(db.doc(COL+'/'+c).get(),8000);if(!s.exists)break}
     const hk=Math.random().toString(36).slice(2,12);
-    await limit(db.doc(COL+'/'+c).set({v:1,hostKey:hk,total:draft.total,round:0,stage:'lobby',players:names.map(newPlayer),word:null,inv:null,order:[],votes:{},gain:[],used:[],rev:1,ops:[]}),8000);
+    await limit(db.doc(COL+'/'+c).set({v:1,gid:Date.now().toString(36),led:[],hostKey:hk,total:draft.total,round:0,stage:'lobby',players:names.map(newPlayer),word:null,inv:null,order:[],votes:{},gain:[],used:[],rev:1,ops:[]}),8000);
     saveL('iv-me-'+c,null);saveL('iv-host-'+c,hk);attach(c);
   }catch(e){toast('Não consegui criar a mesa. Verifique a internet.')}
   $('start').disabled=false;
@@ -267,8 +292,16 @@ function renderPick(){
 let armed=null;
 $('picks').onclick=e=>{const b=e.target.closest('[data-me]');if(!b||!S)return;const n=+b.dataset.me,old=me;
   if(n>=0&&S.players[n].on&&n!==me&&armed!==n){armed=n;return toast(S.players[n].name+' já entrou. Se é você em outro celular, toque de novo.')}
-  armed=null;me=n;saveL('iv-me-'+code,me);openAt=choice=null;go('game');
-  commit(s=>{if(old!=null&&old>=0&&old!==n&&s.players[old])s.players[old].on=false;if(n>=0)s.players[n].on=true});render()};
+  armed=null;me=n;mk=n<0?0:S.players[n].k||0;saveL('iv-me-'+code,me);saveL('iv-mk-'+code,mk);const at=Date.now();openAt=choice=null;go('game');
+  commit(s=>{if(old!=null&&old>=0&&old!==n&&s.players[old])s.players[old].on=false;if(n>=0){s.players[n].on=true;mark(s,n,at)}});render()};
+/* avisa a mesa que este jogador entrou */
+const mark=(s,i,at)=>{const w=(s.seen||{})[i],n=s.players[i].name;if(!w||w.n!==n||at-w.at>=120000)s.seen={...(s.seen||{}),[i]:{n,at}}};
+function announce(){if(!S||!seated()||me<0)return;const i=me,k=mk,at=Date.now();commit(s=>{if((s.players[i].k||0)===k)mark(s,i,at)})}
+function arrivals(a,b){
+  for(const i in b||{}){const x=b[i],y=(a||{})[i];if((y&&y.at===x.at)||+i===me||Math.abs(Date.now()-x.at)>300000)continue;
+    const el=document.createElement('div');el.textContent=`🔔 ${x.n} entrou na mesa`;$('entrou').append(el);setTimeout(()=>el.remove(),6000);
+    beep(784,0,.12);beep(1175,.14,.2);buzz(150)}
+}
 $('swap').onclick=()=>{go('pick');renderPick()};
 $('leave').onclick=()=>{stopListen();sess++;pend=[];if(killTx)killTx();S=null;ref=null;go('home');renderHome()};
 $('fAdd').onsubmit=e=>{e.preventDefault();const n=$('addName').value.trim();if(!n||!isHost())return;
@@ -303,7 +336,7 @@ function score(s){
 function vote(t){const rd=S.round,i=me;commit(s=>{if(s.stage!=='dicas'||s.round!==rd||s.votes[i]!=null||!s.order.includes(i)||i===t)return;s.votes[i]=t;if(s.order.every(x=>s.votes[x]!=null))score(s)})}
 function closeVote(){const rd=S.round;commit(s=>{if(s.stage==='dicas'&&s.round===rd)score(s)})}
 function finish(){commit(s=>{if(s.stage==='fim'&&s.round>=s.total)s.stage='end'})}
-function again(){commit(s=>{if(s.stage!=='end')return;s.players.forEach(p=>p.pts=0);Object.assign(s,{round:0,stage:'lobby',word:null,inv:null,order:[],votes:{},gain:[]})})}
+function again(){const gid=Date.now().toString(36);commit(s=>{if(s.stage!=='end')return;s.players.forEach(p=>{p.pts=0;p.b=0});Object.assign(s,{gid,led:[],round:0,stage:'lobby',word:null,inv:null,order:[],votes:{},gain:[]})})}
 
 /* ---------- tela ---------- */
 function ranking(){
@@ -323,6 +356,7 @@ function whoPlays(){
 }
 function render(){
   if(!S||screen!=='game')return;
+  $('bSubP').hidden=!isHost()||S.stage==='end';
   $('meInfo').innerHTML=`Mesa <b>${esc(code)}</b><br>${me>=0?'<b>'+esc(nm(me))+'</b>':'Assistindo'}`;
   const h=isHost(),n=ready(S).length;let x='';
   if(S.stage==='lobby'){
@@ -366,6 +400,77 @@ function render(){
   if(cue!==null&&k!==cue){choice=null;scrollTo(0,0);beep(523,0,.12);beep(784,.13,.2);buzz(120)}
   cue=k;
 }
+
+/* ---------- substituir jogador ---------- */
+let subI=null;
+const seatPts=(s,i)=>s.players[i].pts||0;
+function renderSub(){
+  if(subI!=null&&(!S.players[subI.i]||(S.players[subI.i].k||0)!==subI.k))subI=null;
+  $('subList').innerHTML=S.players.map((p,i)=>`<button data-u="${i}" aria-pressed="${!!subI&&subI.i===i}"><b>${esc(p.name)}</b> · ${seatPts(S,i)} ponto${seatPts(S,i)===1?'':'s'}</button>`).join('');
+}
+$('bSubP').onclick=()=>{if(!isHost())return;subI=null;$('subName').value='';go('subp');renderSub()};
+$('subList').addEventListener('click',e=>{const b=e.target.closest('[data-u]');if(!b)return;const i=+b.dataset.u;subI={i,k:S.players[i].k||0};renderSub()});
+$('subCancel').onclick=()=>show();
+$('subOk').onclick=()=>{
+  if(!isHost())return;if(!subI)return toast('Toque no nome de quem sai.');
+  const {i,k}=subI,name=$('subName').value.trim(),old=S.players[i].name;
+  if(!name){toast('Digite o nome de quem entra.');$('subName').focus();return}
+  if(S.players.some(p=>p.name.trim().toLowerCase()===name.toLowerCase()))return toast('Já existe um jogador com esse nome.');
+  commit(s=>{const p=s.players[i];if(!p||(p.k||0)!==k)return;const pts=seatPts(s,i);
+    /* no Top 10, cada um fica com os pontos que ele mesmo fez */
+    s.led=[...(s.led||[]),{n:p.name,t:Math.max(0,pts-(p.b||0))}];p.b=pts;p.k=k+1;p.name=name;p.on=false});
+  show();
+  toast(`${name} entrou no lugar de ${old}. No celular: Entrar, código ${code}, e escolher o nome.`);
+};
+
+/* ---------- top 10 de todos os tempos ----------
+   Um documento só. Cada partida grava a própria parcela, sempre recalculada do placar:
+   reenviar não conta em dobro. */
+const TOPO='TOPO'; /* os códigos de mesa sorteados não usam a letra O */
+const recKey=()=>code+'_'+(S.gid||'0');
+function sumOf(s){
+  const o={},add=(n,t,w)=>{const e=o[n]=o[n]||{n,t:0,w:0};e.t+=t;if(w)e.w=1};
+  for(const x of s.led||[])add(x.n,x.t,0);
+  const best=Math.max(...s.players.map(p=>p.pts));
+  s.players.forEach((p,i)=>add(p.name,Math.max(0,seatPts(s,i)-(p.b||0)),s.stage==='end'&&p.pts===best&&best>0));
+  return Object.values(o)}
+/* grava no fim de cada rodada, pelo celular do anfitrião */
+function record(){
+  if(!S||(S.stage!=='fim'&&S.stage!=='end')||!isHost())return;
+  const l=sumOf(S);if(!l.some(x=>x.t))if(!(loadL('iv-recok')||{})[recKey()])return;
+  const k=recKey(),q=loadL('iv-recq')||{},sg=JSON.stringify(l);if(!q[k]&&(loadL('iv-recok')||{})[k]===sg)return;
+  if(q[k]&&JSON.stringify(q[k].l)===sg)return;
+  q[k]={l,d:new Date().toLocaleDateString('pt-BR')};saveL('iv-recq',q);const c=loadL('iv-recs')||{};c[k]=q[k];saveL('iv-recs',c);sendRecs();
+}
+let recBusy=false;
+async function sendRecs(){
+  if(recBusy||!db||!db.fs)return'';recBusy=true;let bad='';
+  try{for(;;){const q=loadL('iv-recq')||{},k=Object.keys(q)[0];if(!k)break;const v=q[k];
+    await limit(db.doc(COL+'/'+TOPO).set({m:{[k]:v}},{mergeFields:['m.'+k]}),8000);
+    const q2=loadL('iv-recq')||{};if(JSON.stringify(q2[k])===JSON.stringify(v))delete q2[k];saveL('iv-recq',q2);
+    const ok=loadL('iv-recok')||{};ok[k]=JSON.stringify(v.l);saveL('iv-recok',ok)}}
+  catch(e){bad=e&&e.code==='permission-denied'?'perm':'net'}
+  recBusy=false;return bad}
+function renderTop(m){
+  const o={},v=d=>d?d.split('/').reverse().join(''):'';
+  for(const k in m||{})for(const x of m[k].l||[]){if(/^jogador \d+$/i.test(x.n.trim()))continue;const id=x.n.trim().toLowerCase(),e=o[id]=o[id]||{n:x.n,t:0,j:0,w:0,d:''};e.t+=x.t;e.j++;e.w+=x.w;if(v(m[k].d)>=v(e.d)){e.d=m[k].d;e.n=x.n}}
+  const l=Object.values(o).filter(x=>x.t>0).sort((a,b)=>b.t-a.t||b.w-a.w).slice(0,10);
+  $('topList').innerHTML=l.map((x,i)=>`<div class="rv rk"><span class="pos">${i+1}º</span><span class="n">${esc(x.n)}<small>${x.j} partida${x.j===1?'':'s'}, ${x.w} vitória${x.w===1?'':'s'} · última em ${esc(x.d)}</small></span><b>${x.t}</b></div>`).join('')||'Ninguém na lista ainda. Os pontos entram no fim de cada rodada.';
+}
+let topFrom='home';
+async function openTop(){
+  topFrom=screen;go('top');renderTop(loadL('iv-recs'));
+  const say=t=>{$('topMsg').textContent=t;$('topMsg').hidden=!t};
+  if(!db||!db.fs)return say('Sem o modo online: mostrando só as partidas deste celular.');
+  say('Atualizando…');const bad=await sendRecs();let m,err=bad;
+  try{let d;try{d=await readServer(TOPO)}catch(e){const sn=await limit(db.doc(COL+'/'+TOPO).get(),6000);d=sn.exists?sn.data():null}
+    m={...((d&&d.m)||{}),...(loadL('iv-recq')||{})};saveL('iv-recs',m)}
+  catch(e){err=e&&e.code==='permission-denied'?'perm':'net'}
+  if(m)renderTop(m);
+  say(err==='perm'?'O Firebase não autorizou gravar o Top 10. Mostrando o que está neste celular.':err?'Sem conexão: mostrando a última lista deste celular.':'');
+}
+$('bTop').onclick=$('bTop2').onclick=openTop;
+$('topBack').onclick=()=>{if(topFrom==='game'&&S)show();else{go('home');renderHome()}};
 
 /* convite e instalação */
 function invite(){if(!code)return;const url=location.origin+location.pathname+'?mesa='+code,text='Entre na mesa '+code+' do Invasor';
